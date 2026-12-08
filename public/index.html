@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>LiveBoard — Real-Time Collaborative Annotation</title>
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <!-- Top Floating Bar -->
+    <header class="top-bar">
+      <div class="bar-group">
+        <div class="brand">
+          <span class="brand-dot"></span>
+          <span class="brand-title">LiveBoard</span>
+        </div>
+        <span id="roomBadge" class="room-badge" title="Current Room ID">room</span>
+        <button id="copyLinkBtn" class="btn btn-primary" title="Copy invite link to share with your friend">
+          Copy Invite Link
+        </button>
+        <button id="newRoomBtn" class="btn btn-ghost" title="Create a fresh board room">
+          New Room
+        </button>
+      </div>
+
+      <div class="bar-group">
+        <label class="name-wrap" title="Your display name">
+          <span>You:</span>
+          <input id="nameInput" type="text" maxlength="24" placeholder="Your name" />
+        </label>
+        <div id="presenceList" class="presence-list" aria-live="polite"></div>
+        <span id="statusPill" class="status-pill connecting">Connecting...</span>
+      </div>
+
+      <div class="bar-group">
+        <button id="moodBoardToggleBtn" class="btn btn-ghost" title="Open Brand Mood Board tools">
+          Mood Board
+        </button>
+        <input id="bgUploadInput" type="file" accept="image/*" hidden />
+        <button id="bgUploadBtn" class="btn btn-ghost" title="Upload an image or screenshot as fixed background">
+          + Background
+        </button>
+        <button id="bgClearBtn" class="btn btn-ghost hidden" title="Remove background image">
+          Remove BG
+        </button>
+        <button id="exportBtn" class="btn btn-ghost" title="Download board as PNG">
+          Export PNG
+        </button>
+        <button id="clearBtn" class="btn btn-danger" title="Clear entire board for everyone">
+          Clear
+        </button>
+      </div>
+    </header>
+
+    <!-- Brand Mood Board Side Panel -->
+    <aside id="moodBoardPanel" class="mood-panel hidden" aria-label="Brand Mood Board builder">
+      <div class="mood-panel-header">
+        <div>
+          <strong>Brand Mood Board</strong>
+          <p class="mood-sub">Curate images, palettes &amp; sections together</p>
+        </div>
+        <button id="moodPanelCloseBtn" class="btn btn-ghost btn-sm" title="Close">✕</button>
+      </div>
+
+      <div class="mood-section">
+        <label class="mood-label" for="brandTitleInput">Starter Layout</label>
+        <div class="mood-row">
+          <input id="brandTitleInput" type="text" maxlength="32" placeholder="Brand name (optional)" />
+          <button id="insertMoodTemplateBtn" class="btn btn-primary btn-sm">Create Grid</button>
+        </div>
+      </div>
+
+      <div class="mood-section">
+        <label class="mood-label" for="frameTitleInput">Add Section Frame</label>
+        <div class="mood-row">
+          <input id="frameTitleInput" type="text" maxlength="32" placeholder="e.g. Typography, Vibe" />
+          <button id="addFrameBtn" class="btn btn-ghost btn-sm">+ Frame</button>
+        </div>
+      </div>
+
+      <div class="mood-section">
+        <label class="mood-label">Add Brand Color Swatch</label>
+        <div class="mood-row">
+          <input id="swatchColorInput" type="color" value="#2563eb" title="Pick brand color" />
+          <input id="swatchLabelInput" type="text" maxlength="24" placeholder="Role (e.g. Primary)" />
+          <button id="addSwatchBtn" class="btn btn-ghost btn-sm">+ Swatch</button>
+        </div>
+      </div>
+
+      <div class="mood-section">
+        <label class="mood-label">Add Reference Images</label>
+        <input id="moodImageInput" type="file" accept="image/*" multiple hidden />
+        <button id="addMoodImageBtn" class="btn btn-ghost" style="width:100%">
+          + Upload Image Cards
+        </button>
+        <p class="mood-hint">Tip: Drag &amp; drop or paste (Ctrl+V) images directly onto the board. Use <strong>Move (V)</strong> to drag or resize cards.</p>
+      </div>
+    </aside>
+
+    <!-- Main Interactive Canvas Area -->
+    <main class="board-stage">
+      <canvas id="boardCanvas"></canvas>
+      <div id="cursorsLayer" class="cursors-layer" aria-hidden="true"></div>
+
+      <!-- Inline Text Note Input -->
+      <div id="noteEditor" class="note-editor hidden">
+        <textarea id="noteTextarea" rows="3" placeholder="Type annotation... (Ctrl+Enter to save)"></textarea>
+        <div class="note-actions">
+          <button id="noteCancelBtn" class="btn btn-ghost btn-sm">Cancel</button>
+          <button id="noteSaveBtn" class="btn btn-primary btn-sm">Save</button>
+        </div>
+      </div>
+    </main>
+
+    <!-- Bottom Floating Tool Dock -->
+    <aside class="tool-dock" aria-label="Annotation tools">
+      <div class="tool-group" role="toolbar" aria-label="Drawing tools">
+        <button class="tool-btn" data-tool="select" title="Select / Move &amp; Resize Cards (V)">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M4 4l7 16 2.5-6.5L20 11 4 4z" />
+          </svg>
+          <span>Move</span>
+        </button>
+
+        <button class="tool-btn" data-tool="pan" title="Pan / Drag canvas (Space + Drag)">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M18 11V6a2 2 0 0 0-4 0v5M14 10V4a2 2 0 0 0-4 0v6M10 10.5V6a2 2 0 0 0-4 0v8l-1.6-1.6a2 2 0 0 0-2.8 2.8l4.7 4.7A5 5 0 0 0 9.8 21H15a5 5 0 0 0 5-5v-5a2 2 0 0 0-2-2z" />
+          </svg>
+          <span>Pan</span>
+        </button>
+
+        <button class="tool-btn active" data-tool="pen" title="Pen (P)">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+          </svg>
+          <span>Pen</span>
+        </button>
+
+        <button class="tool-btn" data-tool="highlighter" title="Highlighter (H)">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="m9 11-6 6v3h9l3-3M22 12l-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4" />
+          </svg>
+          <span>Highlight</span>
+        </button>
+
+        <button class="tool-btn" data-tool="arrow" title="Arrow (A)">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M5 19 19 5M10 5h9v9" />
+          </svg>
+          <span>Arrow</span>
+        </button>
+
+        <button class="tool-btn" data-tool="rect" title="Rectangle (R)">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="4" y="5" width="16" height="14" rx="2" />
+          </svg>
+          <span>Box</span>
+        </button>
+
+        <button class="tool-btn" data-tool="text" title="Text Note (T) — Click to add, double-click to edit">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M4 7V4h16v3M9 20h6M12 4v16" />
+          </svg>
+          <span>Text</span>
+        </button>
+
+        <button class="tool-btn" data-tool="eraser" title="Eraser (E) — Click or drag over items">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21M22 21H7M5 11l9 9" />
+          </svg>
+          <span>Erase</span>
+        </button>
+      </div>
+
+      <div class="divider"></div>
+
+      <!-- Colors -->
+      <div class="color-group" aria-label="Colors">
+        <button class="swatch active" data-color="#1e293b" style="background:#1e293b" title="Slate"></button>
+        <button class="swatch" data-color="#ef4444" style="background:#ef4444" title="Red"></button>
+        <button class="swatch" data-color="#2563eb" style="background:#2563eb" title="Blue"></button>
+        <button class="swatch" data-color="#10b981" style="background:#10b981" title="Green"></button>
+        <button class="swatch" data-color="#f59e0b" style="background:#f59e0b" title="Amber"></button>
+        <button class="swatch" data-color="#8b5cf6" style="background:#8b5cf6" title="Purple"></button>
+        <input id="colorPicker" type="color" value="#1e293b" title="Custom color" />
+      </div>
+
+      <div class="divider"></div>
+
+      <!-- Stroke Size -->
+      <div class="size-group" title="Stroke thickness">
+        <button class="size-btn" data-size="2">S</button>
+        <button class="size-btn active" data-size="4">M</button>
+        <button class="size-btn" data-size="9">L</button>
+        <button class="size-btn" data-size="16">XL</button>
+      </div>
+
+      <div class="divider"></div>
+
+      <!-- Undo / Redo -->
+      <div class="history-group">
+        <button id="undoBtn" class="btn btn-ghost btn-sm" title="Undo your last action (Ctrl+Z)" disabled>
+          Undo
+        </button>
+        <button id="redoBtn" class="btn btn-ghost btn-sm" title="Redo (Ctrl+Y)" disabled>
+          Redo
+        </button>
+      </div>
+    </aside>
+
+    <!-- Zoom Controls -->
+    <div class="zoom-controls">
+      <button id="zoomOutBtn" class="btn btn-ghost btn-sm" title="Zoom out">-</button>
+      <button id="zoomResetBtn" class="btn btn-ghost btn-sm" title="Reset view to 100%">100%</button>
+      <button id="zoomInBtn" class="btn btn-ghost btn-sm" title="Zoom in">+</button>
+    </div>
+
+    <div id="toast" class="toast hidden" role="status"></div>
+
+    <script src="/app.js"></script>
+  </body>
+</html>
