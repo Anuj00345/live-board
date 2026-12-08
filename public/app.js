@@ -154,6 +154,98 @@
     img.src = bg.dataUrl;
   }
 
+  // --- Browser Local Storage (IndexedDB per room, auto-restores after free-tier sleep) ---
+  const DB_NAME = "liveboard_db";
+  const DB_STORE = "rooms";
+  let localSaveTimer = null;
+  let localCachePromise = Promise.resolve(null);
+
+  function openBoardDb() {
+    return new Promise((resolve, reject) => {
+      if (!window.indexedDB) {
+        reject(new Error("IndexedDB unavailable"));
+        return;
+      }
+      const req = indexedDB.open(DB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(DB_STORE)) {
+          db.createObjectStore(DB_STORE, { keyPath: "roomId" });
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  async function loadRoomLocally(id) {
+    try {
+      const db = await openBoardDb();
+      return await new Promise((resolve) => {
+        const tx = db.transaction(DB_STORE, "readonly");
+        const req = tx.objectStore(DB_STORE).get(id);
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => resolve(null);
+      });
+    } catch {
+      return null;
+    }
+  }
+
+  async function saveRoomLocally(id, roomItems, roomBg) {
+    try {
+      const db = await openBoardDb();
+      await new Promise((resolve) => {
+        const tx = db.transaction(DB_STORE, "readwrite");
+        tx.objectStore(DB_STORE).put({
+          roomId: id,
+          items: roomItems,
+          background: roomBg,
+          updatedAt: Date.now(),
+        });
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      });
+    } catch {
+      // Ignore storage quota / private mode errors
+    }
+  }
+
+  async function clearRoomLocally(id) {
+    clearTimeout(localSaveTimer);
+    try {
+      const db = await openBoardDb();
+      await new Promise((resolve) => {
+        const tx = db.transaction(DB_STORE, "readwrite");
+        tx.objectStore(DB_STORE).delete(id);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      });
+    } catch {
+      // Ignore
+    }
+  }
+
+  function scheduleLocalSave() {
+    clearTimeout(localSaveTimer);
+    localSaveTimer = setTimeout(() => {
+      saveRoomLocally(roomId, items, background);
+    }, 350);
+  }
+
+  async function initLocalCache() {
+    const cached = await loadRoomLocally(roomId);
+    if (cached && ((Array.isArray(cached.items) && cached.items.length > 0) || cached.background)) {
+      if (items.length === 0 && !background) {
+        items = Array.isArray(cached.items) ? cached.items : [];
+        setBackground(cached.background || null);
+        requestRender();
+      }
+      return cached;
+    }
+    return null;
+  }
+
   // --- Canvas Sizing & Rendering ---
   function resizeCanvas() {
     const dpr = window.devicePixelRatio || 1;
@@ -703,6 +795,7 @@
     redoStack.length = 0;
     updateHistoryButtons();
     sendWs({ type: "item:delete", ids });
+    scheduleLocalSave();
     requestRender();
   }
 
@@ -722,7 +815,7 @@
       setStatus("connected", "Live");
     });
 
-    ws.addEventListener("message", (event) => {
+    ws.addEventListener("message", async (event) => {
       let msg;
       try {
         msg = JSON.parse(event.data);
@@ -731,14 +824,42 @@
       }
 
       switch (msg.type) {
-        case "room:init":
+        case "room:init": {
           selfUser = msg.self;
           if (!nameInput.value.trim() && selfUser?.name) {
             nameInput.value = selfUser.name;
           }
+          renderPresence(msg.users || []);
+
+          const cached = await localCachePromise;
+          const serverHasData =
+            (Array.isArray(msg.items) && msg.items.length > 0) || Boolean(msg.background);
+
+          if (serverHasData) {
+            items = msg.items || [];
+            setBackground(msg.background || null);
+            scheduleLocalSave();
+          } else if (
+            cached &&
+            ((Array.isArray(cached.items) && cached.items.length > 0) || cached.background)
+          ) {
+            items = Array.isArray(cached.items) ? cached.items : [];
+            setBackground(cached.background || null);
+            sendWs({ type: "room:restore", items, background });
+            showToast("Restored saved board from your browser");
+          } else {
+            items = [];
+            setBackground(null);
+          }
+
+          requestRender();
+          break;
+        }
+
+        case "room:restored":
           items = Array.isArray(msg.items) ? msg.items : [];
           setBackground(msg.background || null);
-          renderPresence(msg.users || []);
+          scheduleLocalSave();
           requestRender();
           break;
 
@@ -776,6 +897,7 @@
             const idx = items.findIndex((i) => i.id === msg.item.id);
             if (idx >= 0) items[idx] = msg.item;
             else items.push(msg.item);
+            scheduleLocalSave();
             requestRender();
           }
           break;
@@ -785,6 +907,7 @@
             const idx = items.findIndex((i) => i.id === msg.item.id);
             if (idx >= 0) {
               items[idx] = msg.item;
+              scheduleLocalSave();
               requestRender();
             }
           }
@@ -793,24 +916,30 @@
         case "item:delete": {
           const idSet = new Set(msg.ids || []);
           items = items.filter((i) => !idSet.has(i.id));
+          if (selectedItemId && idSet.has(selectedItemId)) selectedItemId = null;
+          scheduleLocalSave();
           requestRender();
           break;
         }
 
         case "background:set":
           setBackground(msg.background || null);
+          scheduleLocalSave();
           break;
 
         case "background:clear":
           setBackground(null);
+          scheduleLocalSave();
           break;
 
         case "board:clear":
           items = [];
           activeRemoteStrokes.clear();
+          selectedItemId = null;
           undoStack.length = 0;
           redoStack.length = 0;
           setBackground(null);
+          clearRoomLocally(roomId);
           updateHistoryButtons();
           showToast("Board cleared");
           break;
@@ -880,6 +1009,7 @@
       sendWs({ type: "item:add", item: newItem });
     }
 
+    scheduleLocalSave();
     closeNoteEditor();
     requestRender();
   }
@@ -1141,6 +1271,7 @@
         redoStack.length = 0;
         updateHistoryButtons();
         sendWs({ type: "item:update", item });
+        scheduleLocalSave();
       }
       requestRender();
       return;
@@ -1166,6 +1297,7 @@
         type: activeDraft.type === "stroke" ? "stroke:end" : "item:add",
         item: activeDraft,
       });
+      scheduleLocalSave();
     } else if (activeDraft.type === "stroke") {
       sendWs({ type: "item:delete", ids: [activeDraft.id] });
     }
@@ -1236,6 +1368,7 @@
     }
 
     updateHistoryButtons();
+    scheduleLocalSave();
     requestRender();
   }
 
@@ -1262,6 +1395,7 @@
     }
 
     updateHistoryButtons();
+    scheduleLocalSave();
     requestRender();
   }
 
@@ -1330,9 +1464,11 @@
     if (items.length === 0 && !background) return;
     if (!window.confirm("Clear the board for everyone in this room?")) return;
     items = [];
+    selectedItemId = null;
     undoStack.length = 0;
     redoStack.length = 0;
     setBackground(null);
+    clearRoomLocally(roomId);
     updateHistoryButtons();
     sendWs({ type: "board:clear" });
     requestRender();
@@ -1371,6 +1507,7 @@
     redoStack.length = 0;
     updateHistoryButtons();
     sendWs({ type: "item:add", item });
+    scheduleLocalSave();
     requestRender();
   }
 
@@ -1401,6 +1538,7 @@
   bgUploadBtn.addEventListener("click", () => bgUploadInput.click());
   bgClearBtn.addEventListener("click", () => {
     setBackground(null);
+    scheduleLocalSave();
     sendWs({ type: "background:clear" });
   });
 
@@ -1419,6 +1557,7 @@
         y: Math.round(center.y - height / 2),
       };
       setBackground(bg);
+      scheduleLocalSave();
       sendWs({ type: "background:set", background: bg });
       showToast("Background image shared");
     });
@@ -1608,6 +1747,7 @@
         redoStack.length = 0;
         updateHistoryButtons();
         sendWs({ type: "item:delete", ids: [item.id] });
+        scheduleLocalSave();
         requestRender();
       }
       return;
@@ -1641,5 +1781,6 @@
 
   window.addEventListener("resize", resizeCanvas);
   resizeCanvas();
+  localCachePromise = initLocalCache();
   connect();
 })();
