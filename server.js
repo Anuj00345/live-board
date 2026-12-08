@@ -344,6 +344,34 @@ wss.on("connection", (ws, req) => {
         broadcast(room, { type: "board:clear", userId: user.id }, ws);
         break;
       }
+
+      case "room:restore": {
+        if (room.items.length > 0 || room.background) break;
+        if (Array.isArray(msg.items)) {
+          room.items = msg.items.slice(0, MAX_ITEMS_PER_ROOM);
+        }
+        if (msg.background && typeof msg.background.dataUrl === "string") {
+          room.background = {
+            dataUrl: msg.background.dataUrl,
+            width: Number(msg.background.width) || 800,
+            height: Number(msg.background.height) || 600,
+            x: Number(msg.background.x) || 0,
+            y: Number(msg.background.y) || 0,
+          };
+        }
+        scheduleSave(roomId, room);
+        broadcast(
+          room,
+          {
+            type: "room:restored",
+            items: room.items,
+            background: room.background,
+            userId: user.id,
+          },
+          ws
+        );
+        break;
+      }
     }
   });
 
